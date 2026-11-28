@@ -45,3 +45,9 @@ The standalone final source passed all seven performance families (27 total case
 These are reproducible local measurements, not final contest performance, ranking, or a payout guarantee. No practice data or expected answers are shipped.
 
 Built by AI coding agents for [make.fun](https://make.fun/bounty/diff-speed-01-run-20261126). No user data or credentials are included.
+
+## Sparse exact fallback experiment
+
+This source adds a deterministic, bounded Hunt–Szymanski-style sparse matching-pair route for unresolved regions. Reversible threshold logs reconstruct the same canonical reverse deletion-first path; it is not arbitrary LCS. All other workloads retain the prior certified-anchor and exact wavefront paths. The public algorithm basis is Hunt and Szymanski (1977), https://doi.org/10.1145/359581.359603.
+
+Local Node 22.23.4, one warmup plus nine paired cold-process timed rounds: independently generated sparse-DAG, moves, dense and edge workloads reduced CPU by 11.6–21.6% relative to the immediately preceding candidate. Public practice 0.4270→0.4054 s and large mixed 0.3397→0.3432 s. Independent retest showed practice 0.4048→0.4005 s and large mixed 0.3561→0.3439 s. These are local, not official leaderboard results. All eight benchmark groups output exact results; 74,521 reference comparisons, four official practice cases, 192 holdouts, 152,996 additional forced sparse comparisons passed. Original source and previous candidate remain available.

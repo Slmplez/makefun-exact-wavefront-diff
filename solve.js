@@ -79,6 +79,98 @@ function flatSearch(A,B,n,m,cap,left,right,size,needA,needB,progressA,progressB)
     }
     return {trace,offsets,starts,endD,endJ};
 }
+// Sparse exact LCS (Hunt–Szymanski thresholds), with rollback per old
+// row. The canonical shortest script is reverse lexicographic maximum of
+// (old coordinate after edit before snake, deletion preferred). Hence at a
+// prefix endpoint, prefer an optimal deletion, then an optimal insertion;
+// otherwise match. This selects the same greedy-snake path as the reference.
+// No sparse match is assumed mandatory or used heuristically.
+function sparseCanonical(A,B,n,m,next,cap,prefix){
+  const offsets=new Int32Array(next+1);
+  for(let j=0;j<m;j++){const id=B[j];if(id)offsets[id]++;}
+  let pairs=0;
+  const limit=Math.min(750000,Math.floor(cap*cap*.35/(Math.ceil(Math.log2(Math.min(n,m)+1))+2)));
+  for(let i=0;i<n;i++){pairs+=offsets[A[i]];if(pairs>limit)return null;}
+  let total=0;
+  for(let id=1;id<next;id++){const count=offsets[id];offsets[id]=total;total+=count;}
+  offsets[next]=total;
+  const fill=offsets.slice(0,next),pos=new Int32Array(total);
+  for(let j=0;j<m;j++){const id=B[j];if(id)pos[fill[id]++]=j;}
+  const tails=new Int32Array(Math.min(n,m)),rowLog=new Int32Array(n+1),
+    logRank=new Int32Array(pairs),logOld=new Int32Array(pairs);
+  let len=0,p=0;
+  for(let i=0;i<n;i++){
+    const id=A[i],from=offsets[id],to=offsets[id+1];
+    // Descending positions avoid counting two matches in the same old row.
+    for(let at=to-1;at>=from;at--){
+      const j=pos[at];let l=len;
+      if(len&&tails[len-1]>=j){l=0;let h=len-1;while(l<h){const q=(l+h)>>>1;if(tails[q]<j)l=q+1;else h=q;}}
+      if(l<len&&tails[l]===j)continue;
+      logRank[p]=l;logOld[p++]=l===len?-1:tails[l];tails[l]=j;
+      if(l===len)len++;
+    }
+    rowLog[i+1]=p;
+  }
+  // tails[L-1] is the earliest possible final B position of an L-length
+  // common subsequence of the current old prefix. Roll back its last row
+  // once to test deletion. If that is not optimal, all B positions
+  // after this earliest threshold must be inserted before the forced
+  // match in reverse traversal; decreasing y cannot make deletion optimal.
+  const rev=[];
+  function add(o,p,dels,ins){
+    if(!dels&&!ins)return;
+    o+=prefix;p+=prefix;const last=rev[rev.length-1];
+    if(last&&o+dels===last.o&&p+ins===last.p){last.o=o;last.p=p;last.dels+=dels;last.ins+=ins;}
+    else rev.push({o,p,dels,ins});
+  }
+  let x=n,y=m,L=len;
+  while(x&&L){
+    const t=tails[L-1];
+    for(let at=rowLog[x]-1,end=rowLog[x-1];at>=end;at--){
+      const k=logRank[at],old=logOld[at];if(old===-1)len--;else tails[k]=old;
+    }
+    if(len>=L&&tails[L-1]<y){x--;add(x,y,1,0);continue;}
+    if(y>t+1)add(x,t+1,0,y-t-1);
+    x--;y=t;L--;
+  }
+  add(0,0,x,y);
+  return rev.reverse();
+}
+function fallbackChanges(A,B,n,m,next,cap,left,right,progressA,progressB,prefix){
+  const changes=[];
+    // Certified hot path above has already returned. Sparse matching is
+    // considered only for the unresolved rectangle before wavefront fallback.
+    if(cap>=256&&n+m>=512){
+      const sparse=sparseCanonical(A,B,n,m,next,cap,prefix);
+      if(sparse!==null)return sparse;
+    }
+    const size=(right+1)*(1-left)+3*(cap+1)+4;
+    const present=new Uint8Array(next);
+    for(let i=0;i<m;i++)present[B[i]]=1;
+    const needA=new Uint32Array(n+1),needB=new Uint32Array(m+1);
+    for(let i=n-1;i>=0;i--)needA[i]=needA[i+1]+(present[A[i]]?0:1);
+    for(let i=m-1;i>=0;i--)needB[i]=needB[i+1]+(B[i]===0?1:0);
+    // Narrow searches do not amortize the larger flat buffer. Keep compact
+    // per-row pruning there; use the branch-light flat search for wide frontiers.
+    const flat=size>=150000&&size<=40000000;
+    const result=flat?flatSearch(A,B,n,m,cap,left,right,size,needA,needB,progressA,progressB):rowSearch(A,B,n,m,cap,left,right,needA,needB,progressA,progressB);
+    const {trace,rows,offsets,starts,endD,endJ}=result;
+    if(!endD)throw new Error('No edit path');
+    const edits=new Array(endD);let j=endJ;
+    for(let d=endD;d>0;d--){
+      const ps=flat?starts[d-1]:0,prev=flat?trace:rows[d-1],po=offsets[d-1],k=2*j-d,dv=prev[ps+j-po],iv=prev[ps+j-po+1];
+      const del=dv>0&&dv<=n?dv:-1,ins=iv>0&&iv<=m+k+1?iv-1:-1;
+      const bit=del>=ins?0:1,pj=j-(bit===0?1:0);
+      const x=prev[ps+pj-po+1]-1,y=x-(2*pj-(d-1));
+      edits[d-1]=[x+prefix,y+prefix,bit];j=pj;
+    }
+    let last=null;
+    for(const [o,p,bit] of edits){
+      if(!last||last.o+last.dels!==o||last.p+last.ins!==p){last={o,p,dels:0,ins:0};changes.push(last);}
+      if(bit)last.ins++;else last.dels++;
+    }
+  return changes;
+}
 // Exact line diff: interned tokens, typed-array Myers frontier, admissible bounds.
 export function run(input) {
   if (!input || typeof input.old !== 'string' || typeof input.new !== 'string') throw new TypeError('Expected old/new strings');
@@ -260,31 +352,7 @@ export function run(input) {
       }
       return emit(changes,a,b,N,M,bareA,bareB);
     }
-    const size=(right+1)*(1-left)+3*(cap+1)+4;
-    const present=new Uint8Array(next);
-    for(let i=0;i<m;i++)present[B[i]]=1;
-    const needA=new Uint32Array(n+1),needB=new Uint32Array(m+1);
-    for(let i=n-1;i>=0;i--)needA[i]=needA[i+1]+(present[A[i]]?0:1);
-    for(let i=m-1;i>=0;i--)needB[i]=needB[i+1]+(B[i]===0?1:0);
-    // Narrow searches do not amortize the larger flat buffer. Keep compact
-    // per-row pruning there; use the branch-light flat search for wide frontiers.
-    const flat=size>=150000&&size<=40000000;
-    const result=flat?flatSearch(A,B,n,m,cap,left,right,size,needA,needB,progressA,progressB):rowSearch(A,B,n,m,cap,left,right,needA,needB,progressA,progressB);
-    const {trace,rows,offsets,starts,endD,endJ}=result;
-    if(!endD)throw new Error('No edit path');
-    const edits=new Array(endD);let j=endJ;
-    for(let d=endD;d>0;d--){
-      const ps=flat?starts[d-1]:0,prev=flat?trace:rows[d-1],po=offsets[d-1],k=2*j-d,dv=prev[ps+j-po],iv=prev[ps+j-po+1];
-      const del=dv>0&&dv<=n?dv:-1,ins=iv>0&&iv<=m+k+1?iv-1:-1;
-      const bit=del>=ins?0:1,pj=j-(bit===0?1:0);
-      const x=prev[ps+pj-po+1]-1,y=x-(2*pj-(d-1));
-      edits[d-1]=[x+prefix,y+prefix,bit];j=pj;
-    }
-    let last=null;
-    for(const [o,p,bit] of edits){
-      if(!last||last.o+last.dels!==o||last.p+last.ins!==p){last={o,p,dels:0,ins:0};changes.push(last);}
-      if(bit)last.ins++;else last.dels++;
-    }
+    return emit(fallbackChanges(A,B,n,m,next,cap,left,right,progressA,progressB,prefix),a,b,N,M,bareA,bareB);
   }
   return emit(changes,a,b,N,M,bareA,bareB);
 }
