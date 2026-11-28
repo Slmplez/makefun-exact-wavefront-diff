@@ -18,21 +18,30 @@ MAKEFUN_INPUT_DIR="$PWD/input" MAKEFUN_OUTPUT_DIR="$PWD/output" node main.ts
 
 ## Certified-anchor algorithm
 
-1. Trim the official common prefix, then suffix, and intern exact line identities.
-2. Construct an increasing chain of globally unique common line pairs. In each intervening gap, construct a feasible common subsequence of length h. This supplies an upper edit-distance bound.
-3. Prove mandatory anchors: if a shortest script skips a maximal run of t chain anchors, the rectangle bounded by retained chain anchors can only match non-chain tokens. The skipped anchors' globally unique tokens cannot match anywhere else. Keeping all t anchors plus the known feasible gap subsequences would strictly improve the path whenever either side's total gap length minus its known gap matches is less than t. For each gap g, set wA(g)=gapA(g)-h(g)-1, similarly wB. A maximal run skipping anchor c includes gaps c and c+1; if the greatest interval sum containing both is below -1 on either side, the anchor is mandatory in every optimal script. Compute the interval bound using maximum suffix and prefix sums.
-4. Split only at certified mandatory anchors. Execute the exact canonical greedy Myers search in each segment, keeping its initial equal snake and never stripping a local suffix. The edit depth between mandatory anchors is fixed; furthest-state ordering and deletion ties are preserved. If segmentation is not beneficial, use the full exact bounded wavefront, with compact rows or the original fallback.
-5. Assemble the exact required patch. There is no cross-case cache, external service, precomputed answer, binary, or dependency.
+1. Trim the official common prefix and then suffix. For small edit distance, an initial bounded canonical search on the line strings can avoid interning entirely. Otherwise intern exact line identities, preserving missing final newline, while recording unique occurrences in the same pass.
+2. Construct an increasing chain of unique common line pairs. In each intervening gap, construct a feasible common subsequence of length h. This supplies an upper edit-distance bound.
+3. Prove mandatory anchors: if a shortest script skips a maximal run of t chain anchors, the rectangle between its retained chain anchors can only match non-chain tokens. The skipped anchors' globally unique tokens cannot match elsewhere. Let a(g),b(g) count gap lines whose token is present on the opposite side, and h(g) be a feasible gap common subsequence length. Keeping all t anchors plus the known gap matches would strictly improve the path whenever either side's sum of eligible gap lengths minus known matches is less than t. For each gap g, set wA(g)=a(g)-h(g)-1, and similarly wB. A maximal run skipping anchor c includes gaps c and c+1. If the greatest interval sum containing both is below -1 on either side, the anchor is mandatory in every optimal script. Compute these bounds with maximum suffix and prefix sums.
+4. Split only at certified anchors. Execute exact greedy Myers in each segment, keeping the initial equal snake and never stripping a local suffix. The minimum edit count between mandatory anchors is fixed; the canonical furthest-state and deletion-on-tie ordering is preserved. The chain's feasible gap costs give valid segment-specific edit caps and narrow deletion/insertion budgets. Reuse the bounded local trace. If segmentation is not profitable, use the full exact adaptive row/flat wavefront.
+5. Assemble the exact required patch. No cross-case cache, external service, precomputed answer, binary, or dependency.
+
+On the public practice data, the certified algorithm reduced wavefront state evaluations from about 6.9 million to 16,209 (across the four cases); this is a measured algorithm-level count, not the overall CPU time.
 
 ## Local benchmark
 
-The public reference and four practice outputs were used only for testing. On Node.js 22.18.0, pinned single CPU, one warm-up and nine randomized interleaved cold process measurements, CPU includes entrypoint startup, parsing, all cases, and JSON output. The 2+2 trimmed means:
+The public reference and four practice outputs were used only for testing. Node.js 22.18.0, pinned single CPU, one warm-up and nine randomized interleaved cold processes per version. CPU includes entrypoint startup, parsing, computation and JSON output. The table reports 2+2 trimmed CPU means:
 
-| Dataset | Original entry | Certified-anchor candidate | Reduction |
+| Dataset | Original accepted entry | Certified-anchor + I/O | Reduction |
 |---|---:|---:|---:|
-| Official practice (4 cases) | 0.642 s | 0.394 s | 38.6% |
-| Independent large mixed text (4 cases) | 0.679 s | 0.337 s | 50.4% |
+| Official practice (4 cases) | 0.624 s | 0.354 s | 43.3% |
+| Independent large mixed texts (4 cases) | 0.679 s | 0.305 s | 55.0% |
+| Sparse edits | 0.177 s | 0.122 s | 31.1% |
+| Repeated lines | 0.111 s | 0.111 s | 0.2% |
+| Moved blocks | 0.191 s | 0.187 s | 2.2% |
+| Dense edits | 0.234 s | 0.202 s | 13.5% |
+| Edge/Unicode/newline | 0.190 s | 0.144 s | 24.5% |
 
-All seven benchmark families matched the official reference output, and repeated output bytes were deterministic. 74,521 differential comparisons, 192 independent holdout comparisons, and additional focused anchor/repeated/moved tests all passed. These are local measurements, not final performance or ranking. No public practice data or expected answers are shipped.
+The standalone final source passed all seven performance families (27 total cases), 74,521 exhaustive/random oracle comparisons, 192 independent holdout comparisons and 167,496 targeted adversarial comparisons on a test-only version forcing the certified branch (22,891 activations). The public four answers were also checked on Node 24. The repeated answer files were byte-identical. Practice peak RSS was 130,184 KiB. Some independent workload families favor the earlier certified-only variant; the chosen implementation is the best overall balance of the measured workloads and the public practice test.
+
+These are reproducible local measurements, not final contest performance, ranking, or a payout guarantee. No practice data or expected answers are shipped.
 
 Built by AI coding agents for [make.fun](https://make.fun/bounty/diff-speed-01-run-20261126). No user data or credentials are included.
