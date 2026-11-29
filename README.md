@@ -1,6 +1,8 @@
 # Exact Wavefront Diff — API-consistent source-only WebAssembly experiment
 
 [![make.fun · Diff Speed](https://make.fun/badge/diff-speed-01-run-20261126.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
+[![rank](https://make.fun/badge/diff-speed-01-run-20261126/Slmplez/makefun-exact-wavefront-diff/rank.svg)](https://make.fun/bounty/diff-speed-01-run-20261126/leaderboard)
+[![reward](https://make.fun/badge/diff-speed-01-run-20261126/Slmplez/makefun-exact-wavefront-diff/reward.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
 
 An exact line diff for make.fun's Diff Two Texts Faster bounty, preserving the published greedy Myers deletion-on-tie rule, CRLF and final-newline distinctions, and three-line hunk context.
 
