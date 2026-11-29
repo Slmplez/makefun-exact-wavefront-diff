@@ -1,3 +1,7 @@
+import {prepareWasm,emitFullWasm} from './wasm-intern.js';
+import {createRequire} from 'node:module';
+const require=createRequire(import.meta.url);
+let wasmPlan;
 function rowSearch(A,B,n,m,cap,left,right,needA,needB,progressA,progressB){
     const target=n-m;
     const maxDelete=right,maxInsert=-left;
@@ -174,14 +178,20 @@ function fallbackChanges(A,B,n,m,next,cap,left,right,progressA,progressB,prefix)
 // Exact line diff: interned tokens, typed-array Myers frontier, admissible bounds.
 export function run(input) {
   if (!input || typeof input.old !== 'string' || typeof input.new !== 'string') throw new TypeError('Expected old/new strings');
-  const a=input.old.split('\n'),b=input.new.split('\n');
-  const bareA=a[a.length-1]!=='',bareB=b[b.length-1]!=='';
-  if(!bareA)a.pop();if(!bareB)b.pop();
-  const N=a.length,M=b.length;
-  const same=(i,j)=>a[i]===b[j]&&(bareA&&i===N-1)===(bareB&&j===M-1);
-  let prefix=0,suffix=0;
-  while(prefix<N&&prefix<M&&same(prefix,prefix))prefix++;
-  while(suffix<N-prefix&&suffix<M-prefix&&same(N-1-suffix,M-1-suffix))suffix++;
+  const prep=prepareWasm(input.old,input.new);
+  let a,b,bareA,bareB,N,M,same,prefix=0,suffix=0;
+  if(prep){
+    ({bareA,bareB,N,M,prefix,suffix}=prep);
+    same=(i,j)=>prep.A[i-prefix]===prep.B[j-prefix];
+  }else{
+    a=input.old.split('\n');b=input.new.split('\n');
+    bareA=a[a.length-1]!=='';bareB=b[b.length-1]!=='';
+    if(!bareA)a.pop();if(!bareB)b.pop();
+    N=a.length;M=b.length;
+    same=(i,j)=>a[i]===b[j]&&(bareA&&i===N-1)===(bareB&&j===M-1);
+    while(prefix<N&&prefix<M&&same(prefix,prefix))prefix++;
+    while(suffix<N-prefix&&suffix<M-prefix&&same(N-1-suffix,M-1-suffix))suffix++;
+  }
   if(prefix===N&&prefix===M)return `makefun-diff/1 old=${N} new=${M} hunks=0 deleted=0 inserted=0\n`;
   const n=N-prefix-suffix,m=M-prefix-suffix;
   // Sparse changes can be solved directly on strings before interning.
@@ -219,16 +229,34 @@ export function run(input) {
         if(!last||last.o+last.dels!==o||last.p+last.ins!==p){last={o,p,dels:0,ins:0};changes.push(last);}
         if(bit)last.ins++;else last.dels++;
       }
-      return emit(changes,a,b,N,M,bareA,bareB);
+      return emit(changes,a,b,N,M,bareA,bareB,prep,input);
     }
   }
-  const {A,B,aPos,bPos,next,hasMatch}=intern(a,b,N,M,prefix,n,m,bareA,bareB);
+  const {A,B,aPos,bPos,next,hasMatch}=prep??intern(a,b,N,M,prefix,n,m,bareA,bareB);
   // An increasing chain of unique matches, plus matches in its disjoint gaps,
   // is a valid common subsequence. Its cost bounds the optimal edit distance.
   // It is NOT substituted for the canonical edit script.
-  let progressA,progressB;
+  let progressA,progressB,wasmChanges;
   let certX,certY,certCap,certCount=0,maxCap=0,work=0,useCert=false;
   function bound(){
+    if(n+m>=8192&&n+m<=1000000&&next*4>=n){
+      // Numeric plan computed by standard runtime-generated WebAssembly.
+      // Keep the exact JavaScript plan for small/unsupported inputs.
+      let plan;try{if(!wasmPlan)wasmPlan=require('./kernel.js').wasmPlan;plan=wasmPlan(A,B,aPos,bPos,n,m,prefix);}catch{}
+      if(plan){
+        if(plan.changes){wasmChanges=plan.changes;return plan.cap;}
+        const {cap,anchors}=plan;
+        certX=plan.certX;certY=plan.certY;certCap=plan.certCap;certCount=plan.certCount;maxCap=plan.maxCap;work=plan.work;
+        useCert=certCount>0&&maxCap<=2000&&work<cap*cap*.9;
+        if(!useCert){
+          progressA=new Uint32Array(n+1);progressB=new Uint32Array(m+1);
+          for(let z=0;z<anchors.length;z++){progressA[anchors[z]+1]=1;progressB[bPos[A[anchors[z]]]]=1;}
+          for(let i=1;i<=n;i++)progressA[i]+=progressA[i-1];
+          for(let i=1;i<=m;i++)progressB[i]+=progressB[i-1];
+        }
+        return cap;
+      }
+    }
     const tails=new Int32Array(n),which=new Int32Array(n),prev=new Int32Array(n);
     let len=0;
     for(let i=0;i<n;i++){
@@ -299,6 +327,7 @@ export function run(input) {
   if(n===0||m===0||!hasMatch)changes.push({o:prefix,p:prefix,dels:n,ins:m});
   else {
     const cap=bound(),target=n-m,left=(target-cap)/2,right=(target+cap)/2;
+    if(wasmChanges)return emit(wasmChanges,a,b,N,M,bareA,bareB,prep,input);
     if(useCert){
       // Each certified point belongs to every shortest global path.
       // Solve rectangles separately using the same greedy tie rule.
@@ -350,18 +379,23 @@ export function run(input) {
         }
         ax=ex+1;by=ey+1;
       }
-      return emit(changes,a,b,N,M,bareA,bareB);
+      return emit(changes,a,b,N,M,bareA,bareB,prep,input);
     }
-    return emit(fallbackChanges(A,B,n,m,next,cap,left,right,progressA,progressB,prefix),a,b,N,M,bareA,bareB);
+    return emit(fallbackChanges(A,B,n,m,next,cap,left,right,progressA,progressB,prefix),a,b,N,M,bareA,bareB,prep,input);
   }
-  return emit(changes,a,b,N,M,bareA,bareB);
+  return emit(changes,a,b,N,M,bareA,bareB,prep,input);
 }
-function emit(changes,a,b,N,M,bareA,bareB){
+function emit(changes,a,b,N,M,bareA,bareB,prep,input){
+  if(prep){const s=emitFullWasm(changes,prep);if(s!==null)return s;}
   let deleted=0,inserted=0;
   for(const c of changes){deleted+=c.dels;inserted+=c.ins;}
   const out=[''];let h=0;
-  const oldLine=(op,i)=>out.push(op+a[i]+(bareA&&i===N-1?'\n%\n':'\n'));
-  const newLine=(i)=>out.push('+'+b[i]+(bareB&&i===M-1?'\n%\n':'\n'));
+  const oldLine=prep
+    ?(op,i)=>out.push(op+input.old.slice((prep.offsetsA[i]-prep.os)>>>1,(prep.offsetsA[i+1]-prep.os)>>>1)+(bareA&&i===N-1?'\n%\n':''))
+    :(op,i)=>out.push(op+a[i]+(bareA&&i===N-1?'\n%\n':'\n'));
+  const newLine=prep
+    ?(i)=>out.push('+'+input.new.slice((prep.offsetsB[i]-prep.ns)>>>1,(prep.offsetsB[i+1]-prep.ns)>>>1)+(bareB&&i===M-1?'\n%\n':''))
+    :(i)=>out.push('+'+b[i]+(bareB&&i===M-1?'\n%\n':'\n'));
   for(let i=0;i<changes.length;){
     let e=i+1;while(e<changes.length&&changes[e].o-changes[e-1].o-changes[e-1].dels<=6)e++;
     const f=changes[i],l=changes[e-1];

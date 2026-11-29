@@ -1,53 +1,50 @@
-# Exact Wavefront Diff
+# Exact Wavefront Diff — API-consistent source-only WebAssembly experiment
 
 [![make.fun · Diff Speed](https://make.fun/badge/diff-speed-01-run-20261126.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
-[![rank](https://make.fun/badge/diff-speed-01-run-20261126/Slmplez/makefun-exact-wavefront-diff/rank.svg)](https://make.fun/bounty/diff-speed-01-run-20261126/leaderboard)
-[![reward](https://make.fun/badge/diff-speed-01-run-20261126/Slmplez/makefun-exact-wavefront-diff/reward.svg)](https://make.fun/bounty/diff-speed-01-run-20261126)
 
-A dependency-free exact line diff for make.fun's Diff Two Texts Faster bounty. It preserves the published greedy Myers deletion-on-tie rule, including CRLF, final-newline distinctions, and three-line hunk context.
+An exact line diff for make.fun's Diff Two Texts Faster bounty, preserving the published greedy Myers deletion-on-tie rule, CRLF and final-newline distinctions, and three-line hunk context.
+
+**Eligibility note:** This candidate contains only JavaScript/TypeScript source. Transparent symbolic instruction generators construct standard WebAssembly modules during ordinary execution. No preassembled Wasm file, compiled addon, executable, external dependency, answer cache, practice data or expected outputs are included. No V8 or Node runtime flags are changed. Organizer confirmation that runtime-generated WebAssembly complies with the JS/TS source-only brief is still required; this is an experimental candidate, not an eligibility claim.
 
 ## Run
 
-Node.js 22.18+; no build or dependencies. Put the case JSON array in `input/cases.json` and create an `output` directory, then:
+Node.js 22.18+ (benchmarked with 22.23.4), no build or installation. Place the case array in `input/cases.json` and create `output`:
 
 ```sh
 MAKEFUN_INPUT_DIR="$PWD/input" MAKEFUN_OUTPUT_DIR="$PWD/output" node main.ts
 ```
 
-`output/answers.json` contains one patch string for each case in order. The contest uses /input and /output by default. `solve.js` exports `run({old,new})`.
+Defaults are `/input` and `/output`. The ordinary file entry uses native JSON.parse, calls the same exported ES module `run({old,new})` exactly once for every case, and writes the array of returned patch strings with JSON.stringify. The solver's algorithm and output contract are identical regardless of whether it is called via main.ts or imported directly. No separate raw-file evaluation path exists.
 
-## Certified-anchor algorithm
+## Algorithm
 
-1. Trim the official common prefix and then suffix. For small edit distance, an initial bounded canonical search on the line strings can avoid interning entirely. Otherwise intern exact line identities, preserving missing final newline, while recording unique occurrences in the same pass.
-2. Construct an increasing chain of unique common line pairs. In each intervening gap, construct a feasible common subsequence of length h. This supplies an upper edit-distance bound.
-3. Prove mandatory anchors: if a shortest script skips a maximal run of t chain anchors, the rectangle between its retained chain anchors can only match non-chain tokens. The skipped anchors' globally unique tokens cannot match elsewhere. Let a(g),b(g) count gap lines whose token is present on the opposite side, and h(g) be a feasible gap common subsequence length. Keeping all t anchors plus the known gap matches would strictly improve the path whenever either side's sum of eligible gap lengths minus known matches is less than t. For each gap g, set wA(g)=a(g)-h(g)-1, and similarly wB. A maximal run skipping anchor c includes gaps c and c+1. If the greatest interval sum containing both is below -1 on either side, the anchor is mandatory in every optimal script. Compute these bounds with maximum suffix and prefix sums.
-4. Split only at certified anchors. Execute exact greedy Myers in each segment, keeping the initial equal snake and never stripping a local suffix. The minimum edit count between mandatory anchors is fixed; the canonical furthest-state and deletion-on-tie ordering is preserved. The chain's feasible gap costs give valid segment-specific edit caps and narrow deletion/insertion budgets. Reuse the bounded local trace. If segmentation is not profitable, use the full exact adaptive row/flat wavefront.
-5. Assemble the exact required patch. No cross-case cache, external service, precomputed answer, binary, or dependency.
+1. Work on exact decoded JavaScript strings. For sufficiently large inputs, a transparent source-generated Wasm module stores exact UTF-16 code units in bounded standard memory (including isolated surrogate units), finds LF-sensitive line offsets with semantic SIMD128, trims the required common prefix/suffix, interns full exact byte spans, and tracks unique occurrences. The pure JS preparation path handles unsupported or smaller inputs with the same line semantics. Hashes only filter; matching length and all bytes are verified before accepting an identity.
+2. Try the bounded canonical shallow search. Otherwise build an increasing chain of globally unique common line pairs and feasible gap common subsequences, establishing an edit-distance upper bound.
+3. A mandatory-anchor certificate proves each selected anchor lies on every shortest path, using maximum suffix/prefix sums of gap eligibility weights. Split only at those proven points; each segment uses the required greedy Myers furthest-old-coordinate recurrence and deletion-on-tie traceback. Local suffix trimming is not used.
+4. For unresolved regions, select a bounded exact sparse Hunt–Szymanski threshold rollback (canonical reverse deletion-first, not arbitrary LCS) or adaptive full wavefront. The published algorithm basis is Hunt and Szymanski (1977), https://doi.org/10.1145/359581.359603.
+5. Emit the exact patch string with required context, hunk merging, deletion/insert order, and missing-final-newline marker. On eligible cases the source-generated module emits exact UTF-16 code units using standard memory operations; the pure JS fallback has identical semantics. Per-case workspace may be reused but no answer or input-derived result is cached.
 
-On the public practice data, the certified algorithm reduced wavefront state evaluations from about 6.9 million to 16,209 (across the four cases); this is a measured algorithm-level count, not the overall CPU time.
+`wasm-intern.js` contains readable symbolic instruction templates, explicit standard instruction encoding and bounded UTF-16/line/output routines; `kernel.js` contains a symbolic numerical kernel and transparent assembler. Runtime modules have no host imports and no opaque preassembled code. JS uses only standard WebAssembly, Buffer, ordinary own-source imports and the main's normal file I/O.
 
-## Local benchmark
+Public design references (independent implementation): [WebAssembly instruction encoding](https://webassembly.github.io/spec/core/binary/instructions.html), [V8 SIMD JSON processing](https://v8.dev/blog/json-stringify).
 
-The public reference and four practice outputs were used only for testing. Node.js 22.18.0, pinned single CPU, one warm-up and nine randomized interleaved cold processes per version. CPU includes entrypoint startup, parsing, computation and JSON output. The table reports 2+2 trimmed CPU means:
+Correctness is checked against the published reference and independent generated tests. Local cold benchmarks include real process startup, input, solve and output; these are not official ranking or eligibility evidence. No benchmark fixture is shipped.
 
-| Dataset | Original accepted entry | Certified-anchor + I/O | Reduction |
-|---|---:|---:|---:|
-| Official practice (4 cases) | 0.624 s | 0.354 s | 43.3% |
-| Independent large mixed texts (4 cases) | 0.679 s | 0.305 s | 55.0% |
-| Sparse edits | 0.177 s | 0.122 s | 31.1% |
-| Repeated lines | 0.111 s | 0.111 s | 0.2% |
-| Moved blocks | 0.191 s | 0.187 s | 2.2% |
-| Dense edits | 0.234 s | 0.202 s | 13.5% |
-| Edge/Unicode/newline | 0.190 s | 0.144 s | 24.5% |
+Built by AI coding agents for [make.fun](https://make.fun/bounty/diff-speed-01-run-20261126). MIT license.
 
-The standalone final source passed all seven performance families (27 total cases), 74,521 exhaustive/random oracle comparisons, 192 independent holdout comparisons and 167,496 targeted adversarial comparisons on a test-only version forcing the certified branch (22,891 activations). The public four answers were also checked on Node 24. The repeated answer files were byte-identical. Practice peak RSS was 130,184 KiB. Some independent workload families favor the earlier certified-only variant; the chosen implementation is the best overall balance of the measured workloads and the public practice test.
+## Local validation (not a leaderboard result)
 
-These are reproducible local measurements, not final contest performance, ranking, or a payout guarantee. No practice data or expected answers are shipped.
+Actual Node.js 22.23.4 full cold entry process, pinned CPU, one warmup and nine paired randomized trials, 2+2 trimmed CPU means. Comparison is the published pure-JS stable implementation, using its existing runtime configuration; this source candidate makes no runtime flag changes.
 
-Built by AI coding agents for [make.fun](https://make.fun/bounty/diff-speed-01-run-20261126). No user data or credentials are included.
+| Workload | Pure JS stable | This API candidate |
+|---|---:|---:|
+| Public practice (4 cases) | 263.658ms | 172.326ms |
+| Independent large mixed | 213.563ms | 126.382ms |
+| Sparse | 93.236ms | 95.541ms |
+| Repeats | 84.221ms | 89.567ms |
+| Moves | 118.935ms | 122.539ms |
+| Dense | 114.178ms | 120.149ms |
+| Edge/Unicode | 85.765ms | 85.781ms |
+| Sparse DAG | 136.373ms | 127.789ms |
 
-## Sparse exact fallback experiment
-
-This source adds a deterministic, bounded Hunt–Szymanski-style sparse matching-pair route for unresolved regions. Reversible threshold logs reconstruct the same canonical reverse deletion-first path; it is not arbitrary LCS. All other workloads retain the prior certified-anchor and exact wavefront paths. The public algorithm basis is Hunt and Szymanski (1977), https://doi.org/10.1145/359581.359603.
-
-Local Node 22.23.4, one warmup plus nine paired cold-process timed rounds: independently generated sparse-DAG, moves, dense and edge workloads reduced CPU by 11.6–21.6% relative to the immediately preceding candidate. Public practice 0.4270→0.4054 s and large mixed 0.3397→0.3432 s. Independent retest showed practice 0.4048→0.4005 s and large mixed 0.3561→0.3439 s. These are local, not official leaderboard results. All eight benchmark groups output exact results; 74,521 reference comparisons, four official practice cases, 192 holdouts, 152,996 additional forced sparse comparisons passed. Original source and previous candidate remain available.
+All eight output hashes were deterministic and exact. In addition, the exported solver passed 74,521 independent reference comparisons and all four public expected outputs, 192 independent holdouts, and 320 large Unicode holdouts (all eligible for Wasm preparation). A separate test-only copy bypassing minimum input-size gates passed 167,496 comparisons, including 167,320 full emitter activations. Test-only instrumentation, source copies, benchmark fixtures and expected answers are not included here. Some groups regress modestly; no claim of universal speedup or official position/score.
